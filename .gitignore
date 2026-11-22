@@ -1,0 +1,20 @@
+# настройки окружения (в гит идёт только parametrs.ini.dist)
+/config/parametrs.ini
+
+# картинки и дампы БД
+/img/
+*.sql
+
+# зависимости и кэш инструментов
+/vendor/
+.php-cs-fixer.cache
+php-cs-fixer.phar
+
+# служебные файлы IDE и ОС
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+*.tmp
