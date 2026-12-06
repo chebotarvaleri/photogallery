@@ -36,7 +36,7 @@ if (!$photo) {
     http_response_code(404);
 }
 
-$pageTitle = ($photo ? $photo["title"] : "Фотография не найдена") . " — Фотогалерея";
+$pageTitle = ($photo ? $photo["title"] : "Фотография не найдена");
 
 require __DIR__ . "/header.php";
 ?>
