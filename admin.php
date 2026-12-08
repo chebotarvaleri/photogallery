@@ -1,0 +1,173 @@
+<?php
+require __DIR__ . "/common.php";
+require __DIR__ . "/db.php";
+
+// какие таблицы можно редактировать, какие поля и по каким правилам их проверять
+const ADMIN_TABLES = [
+    "photo" => [
+        "title" => "Фотографии",
+        "adminOnly" => false,
+        "columns" => [
+            "user_id" => ["label" => "ID автора", "type" => "int"],
+            "title" => ["label" => "Описание", "type" => "text", "max" => 200],
+            "path" => ["label" => "Файл", "type" => "text", "max" => 255],
+        ],
+    ],
+    "rating" => [
+        "title" => "Оценки",
+        "adminOnly" => false,
+        "columns" => [
+            "photo_id" => ["label" => "ID фотографии", "type" => "int"],
+            "user_id" => ["label" => "ID пользователя", "type" => "int"],
+            "value" => ["label" => "Оценка 1-5", "type" => "int", "min" => 1, "max" => 5],
+        ],
+    ],
+    "gallery_user" => [
+        "title" => "Пользователи",
+        "adminOnly" => true,
+        "columns" => [
+            "name" => ["label" => "Имя", "type" => "text", "max" => 100],
+            "email" => ["label" => "Email", "type" => "email"],
+            "phone" => ["label" => "Телефон", "type" => "text", "max" => 20],
+            "role_id" => ["label" => "ID роли", "type" => "int", "min" => 1, "max" => 255],
+        ],
+    ],
+    "role" => [
+        "title" => "Роли",
+        "adminOnly" => true,
+        "columns" => [
+            "name" => ["label" => "Код роли", "type" => "text", "max" => 50],
+            "title" => ["label" => "Название", "type" => "text", "max" => 100],
+        ],
+    ],
+];
+
+if (!$authUser) {
+    header("Location: index.php");
+    exit;
+}
+
+// роль берём из БД, а не из сессии: если админ сменил роль, доступ меняется сразу
+$sql = "select r.name from gallery_user u inner join role r on r.id = u.role_id where u.id = :id";
+$result = $pdo->prepare($sql);
+$result->bindParam(":id", $authUser["id"], PDO::PARAM_INT);
+$result->execute();
+$role = $result->fetchColumn();
+
+if ($role !== "admin" && $role !== "moderator") {
+    http_response_code(403);
+    die("Доступ запрещён");
+}
+
+// таблицы, доступные этой роли
+$tables = array_filter(ADMIN_TABLES, fn ($config) => $role === "admin" || !$config["adminOnly"]);
+
+if ($_SERVER["REQUEST_METHOD"] === "POST") {
+    $table = (string) ($_POST["table"] ?? "");
+    $action = (string) ($_POST["action"] ?? "");
+    $id = filter_input(INPUT_POST, "id", FILTER_VALIDATE_INT);
+    $message = ["type" => "error", "text" => "Неверный запрос"];
+
+    if (isset($tables[$table]) && $id) {
+        $columns = $tables[$table]["columns"];
+        if ($table === "gallery_user" && $id === $authUser["id"]) {
+            $message["text"] = "Нельзя изменять или удалять самого себя";
+        } elseif ($action === "delete") {
+            // имя таблицы подставляется только из белого списка
+            $result = $pdo->prepare("delete from {$table} where id = :id");
+            $result->bindParam(":id", $id, PDO::PARAM_INT);
+            $result->execute();
+            $message = ["type" => "ok", "text" => "Запись удалена"];
+        } elseif ($action === "update") {
+            $values = [];
+            $errors = [];
+            foreach ($columns as $name => $rule) {
+                $value = trim((string) ($_POST[$name] ?? ""));
+                if ($rule["type"] === "int") {
+                    $options = ["min_range" => $rule["min"] ?? 1, "max_range" => $rule["max"] ?? 4294967295];
+                    $value = filter_var($value, FILTER_VALIDATE_INT, ["options" => $options]);
+                    if ($value === false) {
+                        $errors[] = $rule["label"] . ": введите целое число";
+                    }
+                } elseif ($rule["type"] === "email") {
+                    if (!filter_var($value, FILTER_VALIDATE_EMAIL)) {
+                        $errors[] = $rule["label"] . ": введите корректный email";
+                    }
+                } elseif ($value === "" || mb_strlen($value) > ($rule["max"] ?? 255)) {
+                    $errors[] = $rule["label"] . ": не пусто и не длиннее " . ($rule["max"] ?? 255) . " символов";
+                }
+                $values[$name] = $value;
+            }
+            if (!empty($errors)) {
+                $message["text"] = implode("; ", $errors);
+            } else {
+                // имена полей тоже только из белого списка
+                $set = implode(", ", array_map(fn ($name) => "{$name} = :{$name}", array_keys($columns)));
+                $result = $pdo->prepare("update {$table} set {$set} where id = :id");
+                foreach ($values as $name => $value) {
+                    $result->bindValue(":{$name}", $value);
+                }
+                $result->bindValue(":id", $id, PDO::PARAM_INT);
+                try {
+                    $result->execute();
+                    $message = ["type" => "ok", "text" => "Запись сохранена"];
+                } catch (PDOException $exception) {
+                    if ($exception->getCode() !== "23000") {
+                        throw $exception;
+                    }
+                    $message["text"] = "Значение нарушает связи между таблицами или уже занято";
+                }
+            }
+        }
+    }
+    $_SESSION["adminMessage"] = $message;
+    header("Location: admin.php" . (isset($tables[$table]) ? "?table=" . $table : ""));
+    exit;
+}
+
+$table = (string) ($_GET["table"] ?? array_key_first($tables));
+if (!isset($tables[$table])) {
+    http_response_code(404);
+    die("Таблица не найдена");
+}
+$columns = $tables[$table]["columns"];
+
+// один запрос, только нужные поля
+$sql = "select id, " . implode(", ", array_keys($columns)) . " from {$table} order by id limit 200";
+$rows = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
+
+$message = $_SESSION["adminMessage"] ?? null;
+unset($_SESSION["adminMessage"]);
+
+$pageTitle = "Админка — Фотогалерея";
+require __DIR__ . "/header.php";
+?>
+    <main class="admin">
+      <h1 class="page-head__title">Админка</h1>
+      <nav class="admin__tabs" aria-label="Таблицы">
+        <?php foreach ($tables as $key => $config): ?>
+          <a class="admin__tab<?= $key === $table ? " is-active" : "" ?>" href="admin.php?table=<?= $key ?>">
+            <?= htmlspecialchars($config["title"]) ?>
+          </a>
+        <?php endforeach; ?>
+      </nav>
+      <?php if ($message): ?>
+        <p class="admin__msg admin__msg--<?= $message["type"] ?>"><?= htmlspecialchars($message["text"]) ?></p>
+      <?php endif; ?>
+      <?php foreach ($rows as $row): ?>
+        <form class="admin__row" method="post" action="admin.php">
+          <input type="hidden" name="table" value="<?= $table ?>">
+          <input type="hidden" name="id" value="<?= $row["id"] ?>">
+          <span class="admin__id">#<?= $row["id"] ?></span>
+          <?php foreach ($columns as $name => $rule): ?>
+            <input class="admin__input" name="<?= $name ?>" value="<?= htmlspecialchars((string) $row[$name]) ?>"
+                   placeholder="<?= htmlspecialchars($rule["label"]) ?>"
+                   title="<?= htmlspecialchars($rule["label"]) ?>" required>
+          <?php endforeach; ?>
+          <button type="submit" name="action" value="update" class="btn btn--primary">Сохранить</button>
+          <button type="submit" name="action" value="delete" class="btn btn--outline"
+                  onclick="return confirm('Удалить запись?')">Удалить</button>
+        </form>
+      <?php endforeach; ?>
+    </main>
+<?php require __DIR__ . "/footer.php"; ?>

@@ -21,7 +21,10 @@ if (!empty($errors)) {
     sendJson(["errors" => $errors]);
 }
 
-$sql = "select id, name, password_hash from gallery_user where email = :email";
+$sql = "select u.id, u.name, u.password_hash, r.name as role
+    from gallery_user u
+    inner join role r on r.id = u.role_id
+    where u.email = :email";
 $result = $pdo->prepare($sql);
 $result->bindParam(":email", $email);
 $result->execute();
@@ -33,6 +36,6 @@ if (!$user || !password_verify($password, $user["password_hash"])) {
     sendJson(["errors" => ["form" => "Неверный email или пароль"]]);
 }
 
-loginUser((int) $user["id"], $user["name"]);
+loginUser((int) $user["id"], $user["name"], $user["role"]);
 
 sendJson(["success" => true]);

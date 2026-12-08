@@ -2,9 +2,6 @@
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
-/* =====================================================================
-   Модальное окно: вход / регистрация
-   ===================================================================== */
 const modal = $('#auth-modal');
 const forms = { register: $('#register-form'), login: $('#login-form') };
 const tabButtons = modal.querySelectorAll('[data-tab]');

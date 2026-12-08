@@ -15,9 +15,12 @@ const MONTHS_TITLE = [
 
 $authUser = null;
 if (isset($_SESSION["userId"])) {
-    $authUser = ["id" => (int) $_SESSION["userId"], "name" => $_SESSION["userName"]];
+    $authUser = [
+        "id" => (int) $_SESSION["userId"],
+        "name" => $_SESSION["userName"],
+        "role" => $_SESSION["userRole"] ?? "user",
+    ];
 }
-
 function sendJson(array $data): void
 {
     header("Content-Type: application/json; charset=utf-8");
@@ -40,11 +43,12 @@ function requireAuthJson(): void
     }
 }
 
-function loginUser(int $id, string $name): void
+function loginUser(int $id, string $name, string $role): void
 {
     session_regenerate_id(true);
     $_SESSION["userId"] = $id;
     $_SESSION["userName"] = $name;
+    $_SESSION["userRole"] = $role;
 }
 
 function formatDate(string $date, bool $withYear = false): string

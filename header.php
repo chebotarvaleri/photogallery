@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap&subset=cyrillic" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 
@@ -35,6 +35,9 @@
           <span class="header__hello">
             <span class="header__hello-pre">Привет, </span><?= htmlspecialchars($authUser["name"]) ?>
           </span>
+          <?php if (in_array($authUser["role"], ["admin", "moderator"], true)): ?>
+        <a href="admin.php" class="header__link">Админка</a>
+      <?php endif; ?>
           <a href="logout.php" class="header__link header__link--muted">Выход</a>
         <?php else: ?>
           <button type="button" class="header__link" data-open-modal="register">Регистрация</button>

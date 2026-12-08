@@ -86,6 +86,6 @@ try {
     throw $exception;
 }
 
-loginUser((int) $pdo->lastInsertId(), $name);
+loginUser((int) $pdo->lastInsertId(), $name, "user");
 
 sendJson(["success" => true]);
