@@ -2,7 +2,6 @@
 require __DIR__ . "/common.php";
 require __DIR__ . "/db.php";
 
-// какие таблицы можно редактировать, какие поля и по каким правилам их проверять
 const ADMIN_TABLES = [
     "photo" => [
         "title" => "Фотографии",
@@ -47,7 +46,6 @@ if (!$authUser) {
     exit;
 }
 
-// роль берём из БД, а не из сессии: если админ сменил роль, доступ меняется сразу
 $sql = "select r.name from gallery_user u inner join role r on r.id = u.role_id where u.id = :id";
 $result = $pdo->prepare($sql);
 $result->bindParam(":id", $authUser["id"], PDO::PARAM_INT);
@@ -72,12 +70,65 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         $columns = $tables[$table]["columns"];
         if ($table === "gallery_user" && $id === $authUser["id"]) {
             $message["text"] = "Нельзя изменять или удалять самого себя";
-        } elseif ($action === "delete") {
-            // имя таблицы подставляется только из белого списка
-            $result = $pdo->prepare("delete from {$table} where id = :id");
-            $result->bindParam(":id", $id, PDO::PARAM_INT);
-            $result->execute();
+        } } elseif ($action === "delete") {
+
+    // Проверяем, не пытаемся ли удалить последнего администратора
+    if ($table === "gallery_user") {
+
+        // Получаем роль пользователя, которого собираемся удалить
+        $sql = "
+            SELECT r.name
+            FROM gallery_user u
+            INNER JOIN role r ON r.id = u.role_id
+            WHERE u.id = :id
+        ";
+
+        $result = $pdo->prepare($sql);
+        $result->execute(["id" => $id]);
+        $userRole = $result->fetchColumn();
+
+        // Если пользователь является администратором
+        if ($userRole === "admin") {
+
+            // Считаем количество администраторов
+            $sql = "
+                SELECT COUNT(*)
+                FROM gallery_user u
+                INNER JOIN role r ON r.id = u.role_id
+                WHERE r.name = 'admin'
+            ";
+
+            $adminCount = (int) $pdo->query($sql)->fetchColumn();
+
+            if ($adminCount <= 1) {
+                $message["text"] = "Нельзя удалить последнего администратора";
+            } else {
+                $result = $pdo->prepare(
+                    "DELETE FROM {$table} WHERE id = :id"
+                );
+                $result->execute(["id" => $id]);
+
+                $message = ["type" => "ok", "text" => "Запись удалена"];
+            }
+
+        } else {
+            $result = $pdo->prepare(
+                "DELETE FROM {$table} WHERE id = :id"
+            );
+            $result->execute(["id" => $id]);
+
             $message = ["type" => "ok", "text" => "Запись удалена"];
+        }
+
+    } else {
+        $result = $pdo->prepare(
+            "DELETE FROM {$table} WHERE id = :id"
+        );
+        $result->execute(["id" => $id]);
+
+        $message = ["type" => "ok", "text" => "Запись удалена"];
+    }
+}
         } elseif ($action === "update") {
             $values = [];
             $errors = [];
