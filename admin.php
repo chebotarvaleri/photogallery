@@ -70,12 +70,10 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         $columns = $tables[$table]["columns"];
         if ($table === "gallery_user" && $id === $authUser["id"]) {
             $message["text"] = "Нельзя изменять или удалять самого себя";
-        } } elseif ($action === "delete") {
+        }  elseif ($action === "delete") {
 
-    // Проверяем, не пытаемся ли удалить последнего администратора
     if ($table === "gallery_user") {
 
-        // Получаем роль пользователя, которого собираемся удалить
         $sql = "
             SELECT r.name
             FROM gallery_user u
@@ -86,11 +84,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         $result = $pdo->prepare($sql);
         $result->execute(["id" => $id]);
         $userRole = $result->fetchColumn();
-
-        // Если пользователь является администратором
         if ($userRole === "admin") {
-
-            // Считаем количество администраторов
             $sql = "
                 SELECT COUNT(*)
                 FROM gallery_user u
@@ -152,7 +146,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             if (!empty($errors)) {
                 $message["text"] = implode("; ", $errors);
             } else {
-                // имена полей тоже только из белого списка
+
                 $set = implode(", ", array_map(fn ($name) => "{$name} = :{$name}", array_keys($columns)));
                 $result = $pdo->prepare("update {$table} set {$set} where id = :id");
                 foreach ($values as $name => $value) {
