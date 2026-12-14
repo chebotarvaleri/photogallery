@@ -1,3 +1,4 @@
+
 <?php
 require __DIR__ . "/common.php";
 require __DIR__ . "/db.php";
@@ -58,7 +59,10 @@ if ($role !== "admin" && $role !== "moderator") {
 }
 
 // таблицы, доступные этой роли
-$tables = array_filter(ADMIN_TABLES, fn ($config) => $role === "admin" || !$config["adminOnly"]);
+$tables = array_filter(
+    ADMIN_TABLES,
+    fn ($config) => $role === "admin" || !$config["adminOnly"]
+);
 
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
     $table = (string) ($_POST["table"] ?? "");
@@ -68,34 +72,54 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
     if (isset($tables[$table]) && $id) {
         $columns = $tables[$table]["columns"];
+
         if ($table === "gallery_user" && $id === $authUser["id"]) {
             $message["text"] = "Нельзя изменять или удалять самого себя";
-        }  elseif ($action === "delete") {
 
-    if ($table === "gallery_user") {
+        } elseif ($action === "delete") {
 
-        $sql = "
-            SELECT r.name
-            FROM gallery_user u
-            INNER JOIN role r ON r.id = u.role_id
-            WHERE u.id = :id
-        ";
+            if ($table === "gallery_user") {
+                $sql = "
+                    SELECT r.name
+                    FROM gallery_user u
+                    INNER JOIN role r ON r.id = u.role_id
+                    WHERE u.id = :id
+                ";
 
-        $result = $pdo->prepare($sql);
-        $result->execute(["id" => $id]);
-        $userRole = $result->fetchColumn();
-        if ($userRole === "admin") {
-            $sql = "
-                SELECT COUNT(*)
-                FROM gallery_user u
-                INNER JOIN role r ON r.id = u.role_id
-                WHERE r.name = 'admin'
-            ";
+                $result = $pdo->prepare($sql);
+                $result->execute(["id" => $id]);
+                $userRole = $result->fetchColumn();
 
-            $adminCount = (int) $pdo->query($sql)->fetchColumn();
+                if ($userRole === "admin") {
+                    $sql = "
+                        SELECT COUNT(*)
+                        FROM gallery_user u
+                        INNER JOIN role r ON r.id = u.role_id
+                        WHERE r.name = 'admin'
+                    ";
 
-            if ($adminCount <= 1) {
-                $message["text"] = "Нельзя удалить последнего администратора";
+                    $adminCount = (int) $pdo->query($sql)->fetchColumn();
+
+                    if ($adminCount <= 1) {
+                        $message["text"] = "Нельзя удалить последнего администратора";
+                    } else {
+                        $result = $pdo->prepare(
+                            "DELETE FROM {$table} WHERE id = :id"
+                        );
+                        $result->execute(["id" => $id]);
+
+                        $message = ["type" => "ok", "text" => "Запись удалена"];
+                    }
+
+                } else {
+                    $result = $pdo->prepare(
+                        "DELETE FROM {$table} WHERE id = :id"
+                    );
+                    $result->execute(["id" => $id]);
+
+                    $message = ["type" => "ok", "text" => "Запись удалена"];
+                }
+
             } else {
                 $result = $pdo->prepare(
                     "DELETE FROM {$table} WHERE id = :id"
@@ -105,76 +129,94 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 $message = ["type" => "ok", "text" => "Запись удалена"];
             }
 
-        } else {
-            $result = $pdo->prepare(
-                "DELETE FROM {$table} WHERE id = :id"
-            );
-            $result->execute(["id" => $id]);
-
-            $message = ["type" => "ok", "text" => "Запись удалена"];
-        }
-
-    } else {
-        $result = $pdo->prepare(
-            "DELETE FROM {$table} WHERE id = :id"
-        );
-        $result->execute(["id" => $id]);
-
-        $message = ["type" => "ok", "text" => "Запись удалена"];
-    }
-}
         } elseif ($action === "update") {
             $values = [];
             $errors = [];
+
             foreach ($columns as $name => $rule) {
                 $value = trim((string) ($_POST[$name] ?? ""));
+
                 if ($rule["type"] === "int") {
-                    $options = ["min_range" => $rule["min"] ?? 1, "max_range" => $rule["max"] ?? 4294967295];
-                    $value = filter_var($value, FILTER_VALIDATE_INT, ["options" => $options]);
+                    $options = [
+                        "min_range" => $rule["min"] ?? 1,
+                        "max_range" => $rule["max"] ?? 4294967295
+                    ];
+
+                    $value = filter_var(
+                        $value,
+                        FILTER_VALIDATE_INT,
+                        ["options" => $options]
+                    );
+
                     if ($value === false) {
                         $errors[] = $rule["label"] . ": введите целое число";
                     }
+
                 } elseif ($rule["type"] === "email") {
                     if (!filter_var($value, FILTER_VALIDATE_EMAIL)) {
                         $errors[] = $rule["label"] . ": введите корректный email";
                     }
+
                 } elseif ($value === "" || mb_strlen($value) > ($rule["max"] ?? 255)) {
                     $errors[] = $rule["label"] . ": не пусто и не длиннее " . ($rule["max"] ?? 255) . " символов";
                 }
+
                 $values[$name] = $value;
             }
+
             if (!empty($errors)) {
                 $message["text"] = implode("; ", $errors);
-            } else {
 
-                $set = implode(", ", array_map(fn ($name) => "{$name} = :{$name}", array_keys($columns)));
-                $result = $pdo->prepare("update {$table} set {$set} where id = :id");
+            } else {
+                $set = implode(
+                    ", ",
+                    array_map(
+                        fn ($name) => "{$name} = :{$name}",
+                        array_keys($values)
+                    )
+                );
+
+                $result = $pdo->prepare(
+                    "UPDATE {$table} SET {$set} WHERE id = :id"
+                );
+
                 foreach ($values as $name => $value) {
                     $result->bindValue(":{$name}", $value);
                 }
+
                 $result->bindValue(":id", $id, PDO::PARAM_INT);
+
                 try {
                     $result->execute();
                     $message = ["type" => "ok", "text" => "Запись сохранена"];
+
                 } catch (PDOException $exception) {
                     if ($exception->getCode() !== "23000") {
                         throw $exception;
                     }
+
                     $message["text"] = "Значение нарушает связи между таблицами или уже занято";
                 }
             }
         }
     }
+
     $_SESSION["adminMessage"] = $message;
-    header("Location: admin.php" . (isset($tables[$table]) ? "?table=" . $table : ""));
+
+    header(
+        "Location: admin.php" .
+        (isset($tables[$table]) ? "?table=" . $table : "")
+    );
     exit;
 }
 
 $table = (string) ($_GET["table"] ?? array_key_first($tables));
+
 if (!isset($tables[$table])) {
     http_response_code(404);
     die("Таблица не найдена");
 }
+
 $columns = $tables[$table]["columns"];
 
 // один запрос, только нужные поля
@@ -187,32 +229,57 @@ unset($_SESSION["adminMessage"]);
 $pageTitle = "Админка — Фотогалерея";
 require __DIR__ . "/header.php";
 ?>
-    <main class="admin">
-      <h1 class="page-head__title">Админка</h1>
-      <nav class="admin__tabs" aria-label="Таблицы">
+
+<main class="admin">
+    <h1 class="page-head__title">Админка</h1>
+
+    <nav class="admin__tabs" aria-label="Таблицы">
         <?php foreach ($tables as $key => $config): ?>
-          <a class="admin__tab<?= $key === $table ? " is-active" : "" ?>" href="admin.php?table=<?= $key ?>">
-            <?= htmlspecialchars($config["title"]) ?>
-          </a>
+            <a class="admin__tab<?= $key === $table ? " is-active" : "" ?>" href="admin.php?table=<?= $key ?>">
+                <?= htmlspecialchars($config["title"]) ?>
+            </a>
         <?php endforeach; ?>
-      </nav>
-      <?php if ($message): ?>
-        <p class="admin__msg admin__msg--<?= $message["type"] ?>"><?= htmlspecialchars($message["text"]) ?></p>
-      <?php endif; ?>
-      <?php foreach ($rows as $row): ?>
+    </nav>
+
+    <?php if ($message): ?>
+        <p class="admin__msg admin__msg--<?= $message["type"] ?>">
+            <?= htmlspecialchars($message["text"]) ?>
+        </p>
+    <?php endif; ?>
+
+    <?php foreach ($rows as $row): ?>
         <form class="admin__row" method="post" action="admin.php">
-          <input type="hidden" name="table" value="<?= $table ?>">
-          <input type="hidden" name="id" value="<?= $row["id"] ?>">
-          <span class="admin__id">#<?= $row["id"] ?></span>
-          <?php foreach ($columns as $name => $rule): ?>
-            <input class="admin__input" name="<?= $name ?>" value="<?= htmlspecialchars((string) $row[$name]) ?>"
-                   placeholder="<?= htmlspecialchars($rule["label"]) ?>"
-                   title="<?= htmlspecialchars($rule["label"]) ?>" required>
-          <?php endforeach; ?>
-          <button type="submit" name="action" value="update" class="btn btn--primary">Сохранить</button>
-          <button type="submit" name="action" value="delete" class="btn btn--outline"
-                  onclick="return confirm('Удалить запись?')">Удалить</button>
+            <input type="hidden" name="table" value="<?= $table ?>">
+            <input type="hidden" name="id" value="<?= $row["id"] ?>">
+
+            <span class="admin__id">#<?= $row["id"] ?></span>
+
+            <?php foreach ($columns as $name => $rule): ?>
+                <input
+                    class="admin__input"
+                    name="<?= $name ?>"
+                    value="<?= htmlspecialchars((string) $row[$name]) ?>"
+                    placeholder="<?= htmlspecialchars($rule["label"]) ?>"
+                    title="<?= htmlspecialchars($rule["label"]) ?>"
+                    required
+                >
+            <?php endforeach; ?>
+
+            <button type="submit" name="action" value="update" class="btn btn--primary">
+                Сохранить
+            </button>
+
+            <button
+                type="submit"
+                name="action"
+                value="delete"
+                class="btn btn--outline"
+                onclick="return confirm('Удалить запись?')"
+            >
+                Удалить
+            </button>
         </form>
-      <?php endforeach; ?>
-    </main>
+    <?php endforeach; ?>
+</main>
+
 <?php require __DIR__ . "/footer.php"; ?>

@@ -42,7 +42,6 @@ document.addEventListener('click', (e) => {
   if (opener) { e.preventDefault(); openModal(opener.dataset.openModal); }
 });
 
-/* ---------- валидация (Constraint Validation API) ---------- */
 const rules = {
   name(v) {
     if (!v.trim()) return 'Введите имя';

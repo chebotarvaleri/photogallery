@@ -31,7 +31,6 @@ $result->execute();
 
 $user = $result->fetch(PDO::FETCH_ASSOC);
 
-// одно и то же сообщение для "нет такого email" и "неверный пароль"
 if (!$user || !password_verify($password, $user["password_hash"])) {
     sendJson(["errors" => ["form" => "Неверный email или пароль"]]);
 }

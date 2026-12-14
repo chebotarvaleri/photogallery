@@ -79,7 +79,6 @@ $result->bindParam(":password_hash", $passwordHash);
 try {
     $result->execute();
 } catch (PDOException $exception) {
-    // две одновременные регистрации с одним email: сработал unique-индекс
     if ($exception->getCode() === "23000") {
         sendJson(["errors" => ["email" => "Пользователь с таким email уже зарегистрирован"]]);
     }
