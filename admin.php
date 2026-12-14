@@ -47,10 +47,18 @@ if (!$authUser) {
     exit;
 }
 
-$sql = "select r.name from gallery_user u inner join role r on r.id = u.role_id where u.id = :id";
+// Проверяем роль пользователя в базе данных
+$sql = "
+    SELECT r.name
+    FROM gallery_user u
+    INNER JOIN role r ON r.id = u.role_id
+    WHERE u.id = :id
+";
+
 $result = $pdo->prepare($sql);
 $result->bindParam(":id", $authUser["id"], PDO::PARAM_INT);
 $result->execute();
+
 $role = $result->fetchColumn();
 
 if ($role !== "admin" && $role !== "moderator") {
@@ -58,7 +66,7 @@ if ($role !== "admin" && $role !== "moderator") {
     die("Доступ запрещён");
 }
 
-// таблицы, доступные этой роли
+// Таблицы, доступные этой роли
 $tables = array_filter(
     ADMIN_TABLES,
     fn ($config) => $role === "admin" || !$config["adminOnly"]
@@ -68,14 +76,62 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     $table = (string) ($_POST["table"] ?? "");
     $action = (string) ($_POST["action"] ?? "");
     $id = filter_input(INPUT_POST, "id", FILTER_VALIDATE_INT);
-    $message = ["type" => "error", "text" => "Неверный запрос"];
 
-    if (isset($tables[$table]) && $id) {
+    $message = [
+        "type" => "error",
+        "text" => "Неверный запрос"
+    ];
+
+    if (isset($tables[$table]) && $id && $id > 0) {
         $columns = $tables[$table]["columns"];
 
-        if ($table === "gallery_user" && $id === $authUser["id"]) {
+        // Запрещаем изменять и удалять самого себя
+        if (
+            $table === "gallery_user" &&
+            $id === $authUser["id"] &&
+            ($action === "delete" || $action === "update")
+        ) {
             $message["text"] = "Нельзя изменять или удалять самого себя";
 
+        // Смена пароля пользователя
+        } elseif ($action === "change_password") {
+
+            // Менять пароли может только администратор
+            if ($role !== "admin" || $table !== "gallery_user") {
+                http_response_code(403);
+                die("Недостаточно прав");
+
+            } else {
+                $newPassword = (string) ($_POST["new_password"] ?? "");
+
+                if (mb_strlen($newPassword) < 8) {
+                    $message["text"] = "Пароль должен содержать минимум 8 символов";
+
+                } else {
+                    $passwordHash = password_hash(
+                        $newPassword,
+                        PASSWORD_DEFAULT
+                    );
+
+                    $result = $pdo->prepare(
+                        "UPDATE gallery_user
+                         SET password_hash = :password_hash
+                         WHERE id = :id"
+                    );
+
+                    $result->execute([
+                        "password_hash" => $passwordHash,
+                        "id" => $id
+                    ]);
+
+                    $message = [
+                        "type" => "ok",
+                        "text" => "Пароль пользователя изменён"
+                    ];
+                }
+            }
+
+        // Удаление записи
         } elseif ($action === "delete") {
 
             if ($table === "gallery_user") {
@@ -88,6 +144,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
                 $result = $pdo->prepare($sql);
                 $result->execute(["id" => $id]);
+
                 $userRole = $result->fetchColumn();
 
                 if ($userRole === "admin") {
@@ -102,33 +159,47 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
                     if ($adminCount <= 1) {
                         $message["text"] = "Нельзя удалить последнего администратора";
+
                     } else {
                         $result = $pdo->prepare(
-                            "DELETE FROM {$table} WHERE id = :id"
+                            "DELETE FROM gallery_user WHERE id = :id"
                         );
+
                         $result->execute(["id" => $id]);
 
-                        $message = ["type" => "ok", "text" => "Запись удалена"];
+                        $message = [
+                            "type" => "ok",
+                            "text" => "Запись удалена"
+                        ];
                     }
 
                 } else {
                     $result = $pdo->prepare(
-                        "DELETE FROM {$table} WHERE id = :id"
+                        "DELETE FROM gallery_user WHERE id = :id"
                     );
+
                     $result->execute(["id" => $id]);
 
-                    $message = ["type" => "ok", "text" => "Запись удалена"];
+                    $message = [
+                        "type" => "ok",
+                        "text" => "Запись удалена"
+                    ];
                 }
 
             } else {
                 $result = $pdo->prepare(
                     "DELETE FROM {$table} WHERE id = :id"
                 );
+
                 $result->execute(["id" => $id]);
 
-                $message = ["type" => "ok", "text" => "Запись удалена"];
+                $message = [
+                    "type" => "ok",
+                    "text" => "Запись удалена"
+                ];
             }
 
+        // Изменение записи
         } elseif ($action === "update") {
             $values = [];
             $errors = [];
@@ -157,8 +228,13 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                         $errors[] = $rule["label"] . ": введите корректный email";
                     }
 
-                } elseif ($value === "" || mb_strlen($value) > ($rule["max"] ?? 255)) {
-                    $errors[] = $rule["label"] . ": не пусто и не длиннее " . ($rule["max"] ?? 255) . " символов";
+                } elseif (
+                    $value === "" ||
+                    mb_strlen($value) > ($rule["max"] ?? 255)
+                ) {
+                    $errors[] = $rule["label"] .
+                        ": не пусто и не длиннее " .
+                        ($rule["max"] ?? 255) . " символов";
                 }
 
                 $values[$name] = $value;
@@ -188,14 +264,19 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
                 try {
                     $result->execute();
-                    $message = ["type" => "ok", "text" => "Запись сохранена"];
+
+                    $message = [
+                        "type" => "ok",
+                        "text" => "Запись сохранена"
+                    ];
 
                 } catch (PDOException $exception) {
                     if ($exception->getCode() !== "23000") {
                         throw $exception;
                     }
 
-                    $message["text"] = "Значение нарушает связи между таблицами или уже занято";
+                    $message["text"] =
+                        "Значение нарушает связи между таблицами или уже занято";
                 }
             }
         }
@@ -207,6 +288,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         "Location: admin.php" .
         (isset($tables[$table]) ? "?table=" . $table : "")
     );
+
     exit;
 }
 
@@ -219,8 +301,14 @@ if (!isset($tables[$table])) {
 
 $columns = $tables[$table]["columns"];
 
-// один запрос, только нужные поля
-$sql = "select id, " . implode(", ", array_keys($columns)) . " from {$table} order by id limit 200";
+// Получаем записи таблицы
+$sql = "
+    SELECT id, " . implode(", ", array_keys($columns)) . "
+    FROM {$table}
+    ORDER BY id
+    LIMIT 200
+";
+
 $rows = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
 
 $message = $_SESSION["adminMessage"] ?? null;
@@ -235,7 +323,10 @@ require __DIR__ . "/header.php";
 
     <nav class="admin__tabs" aria-label="Таблицы">
         <?php foreach ($tables as $key => $config): ?>
-            <a class="admin__tab<?= $key === $table ? " is-active" : "" ?>" href="admin.php?table=<?= $key ?>">
+            <a
+                class="admin__tab<?= $key === $table ? " is-active" : "" ?>"
+                href="admin.php?table=<?= $key ?>"
+            >
                 <?= htmlspecialchars($config["title"]) ?>
             </a>
         <?php endforeach; ?>
@@ -248,6 +339,7 @@ require __DIR__ . "/header.php";
     <?php endif; ?>
 
     <?php foreach ($rows as $row): ?>
+
         <form class="admin__row" method="post" action="admin.php">
             <input type="hidden" name="table" value="<?= $table ?>">
             <input type="hidden" name="id" value="<?= $row["id"] ?>">
@@ -265,7 +357,12 @@ require __DIR__ . "/header.php";
                 >
             <?php endforeach; ?>
 
-            <button type="submit" name="action" value="update" class="btn btn--primary">
+            <button
+                type="submit"
+                name="action"
+                value="update"
+                class="btn btn--primary"
+            >
                 Сохранить
             </button>
 
@@ -279,6 +376,35 @@ require __DIR__ . "/header.php";
                 Удалить
             </button>
         </form>
+
+        <?php if ($role === "admin" && $table === "gallery_user"): ?>
+            <form class="admin__row" method="post" action="admin.php">
+                <input type="hidden" name="table" value="gallery_user">
+                <input type="hidden" name="id" value="<?= $row["id"] ?>">
+
+                <span class="admin__id">Пароль</span>
+
+                <input
+                    class="admin__input"
+                    type="password"
+                    name="new_password"
+                    placeholder="Новый пароль"
+                    minlength="8"
+                    autocomplete="new-password"
+                    required
+                >
+
+                <button
+                    type="submit"
+                    name="action"
+                    value="change_password"
+                    class="btn btn--primary"
+                >
+                    Изменить
+                </button>
+            </form>
+        <?php endif; ?>
+
     <?php endforeach; ?>
 </main>
 
