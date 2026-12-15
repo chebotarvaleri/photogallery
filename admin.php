@@ -72,6 +72,7 @@ $tables = array_filter(
     fn ($config) => $role === "admin" || !$config["adminOnly"]
 );
 
+// Обработка POST-запросов
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
     $table = (string) ($_POST["table"] ?? "");
     $action = (string) ($_POST["action"] ?? "");
@@ -201,10 +202,31 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
         // Изменение записи
         } elseif ($action === "update") {
+
             $values = [];
             $errors = [];
 
+            // Получаем старый путь к фотографии
+            $currentPhotoPath = "";
+
+            if ($table === "photo") {
+                $result = $pdo->prepare(
+                    "SELECT path FROM photo WHERE id = :id"
+                );
+
+                $result->execute(["id" => $id]);
+                $currentPhotoPath = (string) $result->fetchColumn();
+            }
+
+            // Проверяем значения полей
             foreach ($columns as $name => $rule) {
+
+                // Для поля path пока сохраняем старый путь
+                if ($table === "photo" && $name === "path") {
+                    $values[$name] = $currentPhotoPath;
+                    continue;
+                }
+
                 $value = trim((string) ($_POST[$name] ?? ""));
 
                 if ($rule["type"] === "int") {
@@ -244,39 +266,145 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 $message["text"] = implode("; ", $errors);
 
             } else {
-                $set = implode(
-                    ", ",
-                    array_map(
-                        fn ($name) => "{$name} = :{$name}",
-                        array_keys($values)
-                    )
-                );
 
-                $result = $pdo->prepare(
-                    "UPDATE {$table} SET {$set} WHERE id = :id"
-                );
+                $uploadError = false;
+                $newFilePath = null;
 
-                foreach ($values as $name => $value) {
-                    $result->bindValue(":{$name}", $value);
+                // Проверяем, выбрал ли пользователь новый файл
+                if (
+                    $table === "photo" &&
+                    isset($_FILES["photo_file"]) &&
+                    $_FILES["photo_file"]["error"] !== UPLOAD_ERR_NO_FILE
+                ) {
+                    $file = $_FILES["photo_file"];
+
+                    // Проверяем ошибку загрузки
+                    if ($file["error"] !== UPLOAD_ERR_OK) {
+                        $message["text"] = "Ошибка при загрузке файла";
+                        $uploadError = true;
+
+                    // Ограничиваем размер файла 5 МБ
+                    } elseif ($file["size"] > 5 * 1024 * 1024) {
+                        $message["text"] = "Размер фотографии не должен превышать 5 МБ";
+                        $uploadError = true;
+
+                    } else {
+
+                        // Определяем настоящий тип файла
+                        $finfo = finfo_open(FILEINFO_MIME_TYPE);
+                        $mime = finfo_file($finfo, $file["tmp_name"]);
+                        finfo_close($finfo);
+
+                        // Разрешённые форматы
+                        $allowedTypes = [
+                            "image/jpeg" => "jpg",
+                            "image/png" => "png",
+                            "image/webp" => "webp",
+                            "image/gif" => "gif"
+                        ];
+
+                        if (!isset($allowedTypes[$mime])) {
+                            $message["text"] =
+                                "Можно загружать только JPG, PNG, WEBP и GIF";
+
+                            $uploadError = true;
+
+                        } elseif (getimagesize($file["tmp_name"]) === false) {
+                            $message["text"] = "Выбранный файл не является изображением";
+                            $uploadError = true;
+
+                        } else {
+
+                            // Папка для фотографий
+                            $uploadDir = __DIR__ . "/uploads";
+
+                            // Создаём папку, если её ещё нет
+                            if (
+                                !is_dir($uploadDir) &&
+                                !mkdir($uploadDir, 0775, true) &&
+                                !is_dir($uploadDir)
+                            ) {
+                                $message["text"] =
+                                    "Не удалось создать папку для фотографий";
+
+                                $uploadError = true;
+
+                            } else {
+
+                                // Создаём уникальное имя файла
+                                $fileName = bin2hex(random_bytes(16))
+                                    . "." . $allowedTypes[$mime];
+
+                                $destination = $uploadDir . "/" . $fileName;
+
+                                // Перемещаем файл в папку uploads
+                                if (
+                                    !move_uploaded_file(
+                                        $file["tmp_name"],
+                                        $destination
+                                    )
+                                ) {
+                                    $message["text"] =
+                                        "Не удалось сохранить фотографию";
+
+                                    $uploadError = true;
+
+                                } else {
+                                    $newFilePath = "uploads/" . $fileName;
+                                    $values["path"] = $newFilePath;
+                                }
+                            }
+                        }
+                    }
                 }
 
-                $result->bindValue(":id", $id, PDO::PARAM_INT);
+                // Если ошибок загрузки нет, обновляем запись
+                if (!$uploadError) {
 
-                try {
-                    $result->execute();
+                    $set = implode(
+                        ", ",
+                        array_map(
+                            fn ($name) => "{$name} = :{$name}",
+                            array_keys($values)
+                        )
+                    );
 
-                    $message = [
-                        "type" => "ok",
-                        "text" => "Запись сохранена"
-                    ];
+                    $result = $pdo->prepare(
+                        "UPDATE {$table} SET {$set} WHERE id = :id"
+                    );
 
-                } catch (PDOException $exception) {
-                    if ($exception->getCode() !== "23000") {
-                        throw $exception;
+                    foreach ($values as $name => $value) {
+                        $result->bindValue(":{$name}", $value);
                     }
 
-                    $message["text"] =
-                        "Значение нарушает связи между таблицами или уже занято";
+                    $result->bindValue(":id", $id, PDO::PARAM_INT);
+
+                    try {
+                        $result->execute();
+
+                        $message = [
+                            "type" => "ok",
+                            "text" => "Запись сохранена"
+                        ];
+
+                    } catch (PDOException $exception) {
+
+                        // Удаляем новый файл, если запись не обновилась
+                        if ($newFilePath !== null) {
+                            $newFileFullPath = __DIR__ . "/" . $newFilePath;
+
+                            if (is_file($newFileFullPath)) {
+                                unlink($newFileFullPath);
+                            }
+                        }
+
+                        if ($exception->getCode() !== "23000") {
+                            throw $exception;
+                        }
+
+                        $message["text"] =
+                            "Значение нарушает связи между таблицами или уже занято";
+                    }
                 }
             }
         }
@@ -286,12 +414,13 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
     header(
         "Location: admin.php" .
-        (isset($tables[$table]) ? "?table=" . $table : "")
+        (isset($tables[$table]) ? "?table=" . urlencode($table) : "")
     );
 
     exit;
 }
 
+// Выбираем таблицу
 $table = (string) ($_GET["table"] ?? array_key_first($tables));
 
 if (!isset($tables[$table])) {
@@ -311,6 +440,7 @@ $sql = "
 
 $rows = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
 
+// Получаем сообщение
 $message = $_SESSION["adminMessage"] ?? null;
 unset($_SESSION["adminMessage"]);
 
@@ -325,7 +455,7 @@ require __DIR__ . "/header.php";
         <?php foreach ($tables as $key => $config): ?>
             <a
                 class="admin__tab<?= $key === $table ? " is-active" : "" ?>"
-                href="admin.php?table=<?= $key ?>"
+                href="admin.php?table=<?= urlencode($key) ?>"
             >
                 <?= htmlspecialchars($config["title"]) ?>
             </a>
@@ -333,28 +463,81 @@ require __DIR__ . "/header.php";
     </nav>
 
     <?php if ($message): ?>
-        <p class="admin__msg admin__msg--<?= $message["type"] ?>">
+        <p class="admin__msg admin__msg--<?= htmlspecialchars($message["type"]) ?>">
             <?= htmlspecialchars($message["text"]) ?>
         </p>
     <?php endif; ?>
 
     <?php foreach ($rows as $row): ?>
 
-        <form class="admin__row" method="post" action="admin.php">
-            <input type="hidden" name="table" value="<?= $table ?>">
-            <input type="hidden" name="id" value="<?= $row["id"] ?>">
+        <form
+            class="admin__row"
+            method="post"
+            action="admin.php"
+            enctype="multipart/form-data"
+        >
+            <input type="hidden" name="table" value="<?= htmlspecialchars($table) ?>">
+            <input type="hidden" name="id" value="<?= (int) $row["id"] ?>">
 
-            <span class="admin__id">#<?= $row["id"] ?></span>
+            <span class="admin__id">#<?= (int) $row["id"] ?></span>
 
             <?php foreach ($columns as $name => $rule): ?>
-                <input
-                    class="admin__input"
-                    name="<?= $name ?>"
-                    value="<?= htmlspecialchars((string) $row[$name]) ?>"
-                    placeholder="<?= htmlspecialchars($rule["label"]) ?>"
-                    title="<?= htmlspecialchars($rule["label"]) ?>"
-                    required
-                >
+
+                <?php if ($table === "photo" && $name === "path"): ?>
+
+                    <div class="admin__photo-edit">
+
+                        <div class="admin__photo-current">
+                            <?php if (!empty($row["path"])): ?>
+                                <img
+                                    src="<?= htmlspecialchars($row["path"]) ?>"
+                                    alt="Текущая фотография"
+                                    class="admin__photo-preview"
+                                >
+                            <?php else: ?>
+                                <div class="admin__photo-empty">
+                                    Нет фотографии
+                                </div>
+                            <?php endif; ?>
+                        </div>
+
+                        <label class="admin__photo-upload">
+                            <span class="admin__photo-upload-icon">＋</span>
+                            <span>Заменить фотографию</span>
+
+                            <input
+                                type="file"
+                                name="photo_file"
+                                accept="image/jpeg,image/png,image/webp,image/gif"
+                                onchange="
+                                    this.closest('.admin__photo-edit')
+                                        .querySelector('.admin__file-name')
+                                        .textContent = this.files[0]
+                                            ? this.files[0].name
+                                            : 'Новый файл не выбран';
+                                "
+                            >
+                        </label>
+
+                        <span class="admin__file-name">
+                            Новый файл не выбран
+                        </span>
+
+                    </div>
+
+                <?php else: ?>
+
+                    <input
+                        class="admin__input"
+                        name="<?= htmlspecialchars($name) ?>"
+                        value="<?= htmlspecialchars((string) $row[$name]) ?>"
+                        placeholder="<?= htmlspecialchars($rule["label"]) ?>"
+                        title="<?= htmlspecialchars($rule["label"]) ?>"
+                        required
+                    >
+
+                <?php endif; ?>
+
             <?php endforeach; ?>
 
             <button
@@ -367,20 +550,21 @@ require __DIR__ . "/header.php";
             </button>
 
             <button
-                type="submit"
-                name="action"
-                value="delete"
-                class="btn btn--outline"
-                onclick="return confirm('Удалить запись?')"
-            >
-                Удалить
-            </button>
+    type="submit"
+    name="action"
+    value="delete"
+    class="btn btn--outline admin__delete-btn"
+    onclick="return confirm('Удалить запись?')"
+>
+    <span>Удалить</span>
+</button>
         </form>
 
         <?php if ($role === "admin" && $table === "gallery_user"): ?>
+
             <form class="admin__row" method="post" action="admin.php">
                 <input type="hidden" name="table" value="gallery_user">
-                <input type="hidden" name="id" value="<?= $row["id"] ?>">
+                <input type="hidden" name="id" value="<?= (int) $row["id"] ?>">
 
                 <span class="admin__id">Пароль</span>
 
@@ -403,6 +587,7 @@ require __DIR__ . "/header.php";
                     Изменить
                 </button>
             </form>
+
         <?php endif; ?>
 
     <?php endforeach; ?>
