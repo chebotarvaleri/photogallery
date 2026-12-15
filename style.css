@@ -1,4 +1,3 @@
-
 /* ===== Переменные (цвета из макета Figma) ===== */
 :root {
   --bg: #0B061B;
@@ -1112,7 +1111,6 @@ ul { list-style: none; }
   .br-m { display: inline; }
 }
 
-
 /* ===== АДМИНКА ===== */
 
 .admin {
@@ -1178,8 +1176,9 @@ ul { list-style: none; }
     border-bottom: 1px solid rgba(255,255,255,.1);
 }
 
-/* Таблица пользователей */
-.admin__row:has(.admin__input:nth-of-type(6)) {
+/* Таблица пользователей.
+   Исключаем строки фотографий, чтобы правила не конфликтовали. */
+.admin__row:has(.admin__input:nth-of-type(6)):not(:has(.admin__photo-edit)) {
     grid-template-columns:
         48px
         repeat(4, minmax(0, 1fr))
@@ -1187,11 +1186,23 @@ ul { list-style: none; }
         120px;
 }
 
-/* Таблица ролей */
-.admin__row:has(.admin__input:nth-of-type(4)):not(:has(.admin__input:nth-of-type(5))) {
+/* Таблица ролей.
+   Исключаем строки фотографий, чтобы правила не конфликтовали. */
+.admin__row:has(.admin__input:nth-of-type(4)):not(:has(.admin__input:nth-of-type(5))):not(:has(.admin__photo-edit)) {
     grid-template-columns:
         48px
         repeat(2, minmax(0, 1fr))
+        120px
+        120px;
+}
+
+/* Отдельная сетка для фотографий */
+.admin__row:has(.admin__photo-edit) {
+    grid-template-columns:
+        48px
+        minmax(0, 1fr)
+        minmax(0, 1fr)
+        minmax(170px, 1fr)
         120px
         120px;
 }
@@ -1223,34 +1234,37 @@ ul { list-style: none; }
 
 /* Кнопки Сохранить и Удалить */
 .admin__row button.btn {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-
-    width: 100%;
-    min-width: 0;
+    box-sizing: border-box;
+    width: 120px;
+    min-width: 120px;
     max-width: 120px;
     height: 44px;
-
     margin: 0;
-    padding: 0 5px;
-
-    box-sizing: border-box;
+    padding: 0 10px;
     border-radius: 8px;
-
     font-family: 'Inter', Arial, sans-serif;
-    font-size: 13px !important;
+    font-size: 13px;
     font-weight: 500;
-    line-height: 1 !important;
-
+    line-height: 1;
     white-space: nowrap;
     text-align: center;
+}
+
+/* Текст внутри кнопок */
+.admin__row button.btn span {
+    display: inline-block;
+    font: inherit;
+    white-space: nowrap;
 }
 
 /* Сохранить */
 .admin__row button.btn--primary {
     background: var(--purple);
     color: #fff;
+    border-color: var(--purple);
 }
 
 .admin__row button.btn--primary:hover {
@@ -1263,7 +1277,6 @@ ul { list-style: none; }
     background: transparent;
     color: var(--purple);
     border: 1px solid var(--purple);
-    font-size: 13px !important;
 }
 
 .admin__row button.btn--outline:hover {
@@ -1361,7 +1374,7 @@ ul { list-style: none; }
     overflow-wrap: anywhere;
 }
 
-/* ===== Адаптация для небольших экранов ===== */
+/* ===== Адаптация админки для небольших экранов ===== */
 
 @media (max-width: 900px) {
     .admin__row {
@@ -1370,8 +1383,9 @@ ul { list-style: none; }
         padding: 16px 0;
     }
 
-    .admin__row:has(.admin__input:nth-of-type(6)),
-    .admin__row:has(.admin__input:nth-of-type(4)):not(:has(.admin__input:nth-of-type(5))) {
+    .admin__row:has(.admin__input:nth-of-type(6)):not(:has(.admin__photo-edit)),
+    .admin__row:has(.admin__input:nth-of-type(4)):not(:has(.admin__input:nth-of-type(5))):not(:has(.admin__photo-edit)),
+    .admin__row:has(.admin__photo-edit) {
         grid-template-columns: 40px minmax(0, 1fr);
     }
 
@@ -1383,31 +1397,54 @@ ul { list-style: none; }
 
     .admin__row button.btn {
         width: 120px;
+        min-width: 120px;
+        max-width: 120px;
     }
 }
-/* Исправление кнопки удаления */
+/* Исправление ширины кнопки удаления */
 .admin__row .admin__delete-btn {
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
 
-    width: 120px !important;
-    min-width: 120px !important;
-    max-width: 120px !important;
+    width: 160px !important;
+    min-width: 160px !important;
+    max-width: 160px !important;
     height: 44px !important;
 
-    padding: 0 !important;
+    padding: 0 12px !important;
     margin: 0 !important;
 
     font: 500 13px/1 Arial, sans-serif !important;
-
     box-sizing: border-box !important;
     white-space: nowrap !important;
-    overflow: hidden !important;
+    overflow: visible !important;
 }
 
 .admin__row .admin__delete-btn span {
     display: block;
-    font: 500 13px/1 Arial, sans-serif !important;
     white-space: nowrap;
 }
+
+.admin__row button.admin__delete-btn span {
+    display: inline-block !important;
+    white-space: nowrap !important;
+}
+/* Увеличиваем ширину кнопки «Удалить» в таблице фотографий */
+.admin__row:has(.admin__photo-edit) {
+    grid-template-columns:
+        48px
+        minmax(0, 1fr)
+        minmax(0, 1fr)
+        minmax(170px, 1fr)
+        120px
+        160px;
+}
+
+.admin__row .admin__delete-btn {
+    width: 160px !important;
+    min-width: 160px !important;
+    max-width: 160px !important;
+    box-sizing: border-box !important;
+    white-space: nowrap !important;
+} 
